@@ -39,6 +39,23 @@ function writeStore(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), "utf8");
 }
 
+// Root URL (/) ကို ဖွင့်လျှင် Dashboard ပွင့်စေရန်
+app.get("/", (req, res) => {
+  res.sendFile(path.join(__dirname, "AdministrationDashboard.html"));
+});
+
+app.get("/admin", (req, res) => {
+  res.sendFile(path.join(__dirname, "AdministrationDashboard.html"));
+});
+
+app.get("/hr", (req, res) => {
+  res.sendFile(path.join(__dirname, "HrDashboard.html"));
+});
+
+app.get("/payment", (req, res) => {
+  res.sendFile(path.join(__dirname, "PaymentDashboard.html"));
+});
+
 // Global Data အကုန် ပြန်ယူရန်
 app.get("/api/data", (req, res) => {
   const store = readStore();
