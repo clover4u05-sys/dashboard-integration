@@ -1,190 +1,118 @@
-(function () {
-  var QUEUE_KEY = "org_portal_pending_sync_v1";
-  var CACHE_KEY = "org_portal_global_cache_v1";
-  var isSyncing = false;
+const express = require("express");
+const fs = require("fs");
+const path = require("path");
+const cors = require("cors");
 
-  // Railway URL ကို ကိုယ့် App URL နဲ့ အစားထိုးပါ (Local စမ်းရင် http://localhost:3000)
-  var API_BASE = window.location.origin;
+const app = express();
+const PORT = process.env.PORT || 3000;
+const DATA_FILE = path.join(__dirname, "portal-data.json");
 
-  function getQueue() {
-    try {
-      return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
-    } catch (e) {
-      return [];
+app.use(cors());
+app.use(express.json({ limit: "10mb" }));
+app.use(express.static(__dirname));
+
+function createInitialStore() {
+  return {
+    updatedAt: new Date().toISOString(),
+    accounts: null,
+    departments: {
+      Administration: [],
+      HR: [],
+      Payment: []
     }
-  }
-
-  function saveQueue(q) {
-    try {
-      localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
-    } catch (e) {}
-  }
-
-  function getCachedStore() {
-    try {
-      return JSON.parse(localStorage.getItem(CACHE_KEY) || '{"departments":{"Administration":[],"HR":[],"Payment":[]}}');
-    } catch (e) {
-      return { departments: { Administration: [], HR: [], Payment: [] } };
-    }
-  }
-
-  function saveCachedStore(store) {
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(store));
-    } catch (e) {}
-  }
-
-  function renderSyncBadge() {
-    var old = document.getElementById("portalSyncBadge");
-    if (old && old.parentNode) old.parentNode.removeChild(old);
-
-    var qLen = getQueue().length;
-    var online = navigator.onLine;
-
-    var badge = document.createElement("div");
-    badge.id = "portalSyncBadge";
-    badge.setAttribute("data-portal-ui", "1");
-    badge.style.cssText =
-      "position:fixed;bottom:14px;left:14px;z-index:2147483647;" +
-      "background:" + (online ? "#065f46" : "#7f1d1d") + ";color:#fff;" +
-      "padding:6px 10px;border-radius:9px;font-family:system-ui,sans-serif;font-size:11px;font-weight:700;" +
-      "box-shadow:0 6px 18px rgba(0,0,0,0.3);cursor:pointer;";
-
-    badge.innerText = (online ? "Online • Global Sync" : "Offline • Local Queue") + (qLen > 0 ? " (" + qLen + ")" : "");
-    badge.onclick = function () {
-      flushQueue();
-    };
-    document.body.appendChild(badge);
-  }
-
-  function queueChange(payload) {
-    var q = getQueue();
-    q.push({
-      id: Date.now() + "_" + Math.random().toString(36).slice(2, 7),
-      createdAt: new Date().toISOString(),
-      payload: payload
-    });
-    saveQueue(q);
-
-    // Local cache ထဲမှာလည်း ချက်ချင်း update လုပ်ထားခြင်း
-    var cache = getCachedStore();
-    var dept = payload.department || "Administration";
-    if (!cache.departments[dept]) cache.departments[dept] = [];
-
-    if (Array.isArray(payload.records)) {
-      cache.departments[dept] = payload.records;
-    } else if (payload.record && payload.record.id) {
-      var list = cache.departments[dept];
-      var idx = list.findIndex(function (x) {
-        return String(x.id) === String(payload.record.id);
-      });
-      if (payload.operation === "delete") {
-        cache.departments[dept] = list.filter(function (x) {
-          return String(x.id) !== String(payload.record.id);
-        });
-      } else if (idx !== -1) {
-        list[idx] = payload.record;
-      } else {
-        list.push(payload.record);
-      }
-    }
-    saveCachedStore(cache);
-    renderSyncBadge();
-
-    if (navigator.onLine) {
-      flushQueue();
-    }
-  }
-
-  function flushQueue() {
-    if (isSyncing || !navigator.onLine) {
-      renderSyncBadge();
-      return;
-    }
-    var q = getQueue();
-    if (!q.length) {
-      renderSyncBadge();
-      return;
-    }
-
-    isSyncing = true;
-    var item = q[0];
-
-    fetch(API_BASE + "/api/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(item.payload)
-    })
-      .then(function (res) {
-        if (!res.ok) throw new Error("Sync failed");
-        return res.json();
-      })
-      .then(function () {
-        var nextQ = getQueue().slice(1);
-        saveQueue(nextQ);
-        isSyncing = false;
-        renderSyncBadge();
-        flushQueue();
-      })
-      .catch(function () {
-        isSyncing = false;
-        renderSyncBadge();
-      });
-  }
-
-  function pullGlobalData() {
-    if (!navigator.onLine) return Promise.resolve(getCachedStore());
-    return fetch(API_BASE + "/api/data")
-      .then(function (res) {
-        if (!res.ok) throw new Error("Fetch failed");
-        return res.json();
-      })
-      .then(function (data) {
-        if (data && data.departments) {
-          saveCachedStore(data);
-        }
-        return getCachedStore();
-      })
-      .catch(function () {
-        return getCachedStore();
-      });
-  }
-
-  window.PortalSync = {
-    saveRecord: function (department, record, operation) {
-      queueChange({
-        department: department,
-        record: record,
-        operation: operation || "upsert"
-      });
-    },
-    saveDepartmentRecords: function (department, records) {
-      queueChange({
-        department: department,
-        records: records
-      });
-    },
-    getLocalData: function (department) {
-      var store = getCachedStore();
-      return department ? (store.departments[department] || []) : store.departments;
-    },
-    syncNow: flushQueue,
-    pullGlobalData: pullGlobalData
   };
+}
 
-  window.addEventListener("online", function () {
-    renderSyncBadge();
-    flushQueue();
-    pullGlobalData();
-  });
+function readStore() {
+  if (!fs.existsSync(DATA_FILE)) {
+    const initial = createInitialStore();
+    fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), "utf8");
+    return initial;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    return {
+      updatedAt: parsed.updatedAt || new Date().toISOString(),
+      accounts: Array.isArray(parsed.accounts) ? parsed.accounts : null,
+      departments: {
+        Administration: Array.isArray(parsed.departments?.Administration) ? parsed.departments.Administration : [],
+        HR: Array.isArray(parsed.departments?.HR) ? parsed.departments.HR : [],
+        Payment: Array.isArray(parsed.departments?.Payment) ? parsed.departments.Payment : []
+      }
+    };
+  } catch {
+    return createInitialStore();
+  }
+}
 
-  window.addEventListener("offline", function () {
-    renderSyncBadge();
-  });
+function writeStore(data) {
+  data.updatedAt = new Date().toISOString();
+  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), "utf8");
+}
 
-  document.addEventListener("DOMContentLoaded", function () {
-    renderSyncBadge();
-    flushQueue();
-    pullGlobalData();
-  });
-})();
+// Root URL (/) ကို ဖွင့်လျှင် Dashboard ပွင့်စေရန်
+app.get("/", (req, res) => {
+  res.sendFile(path.join(__dirname, "AdministrationDashboard.html"));
+});
+
+app.get("/admin", (req, res) => {
+  res.sendFile(path.join(__dirname, "AdministrationDashboard.html"));
+});
+
+app.get("/hr", (req, res) => {
+  res.sendFile(path.join(__dirname, "HrDashboard.html"));
+});
+
+app.get("/payment", (req, res) => {
+  res.sendFile(path.join(__dirname, "PaymentDashboard.html"));
+});
+
+// Global Data အကုန် ပြန်ယူရန်
+app.get("/api/data", (req, res) => {
+  const store = readStore();
+  res.json(store);
+});
+
+// Client ဘက်က ပြောင်းလဲထားတဲ့ Data / Accounts များကို Global Storage ထဲ Auto Sync လုပ်ရန်
+app.post("/api/sync", (req, res) => {
+  const { department, records, operation, record, accounts } = req.body || {};
+  const store = readStore();
+
+  if (Array.isArray(accounts)) {
+    store.accounts = accounts;
+    writeStore(store);
+    return res.json({ ok: true, updatedAt: store.updatedAt, accounts: store.accounts });
+  }
+
+  const dept = department || "Administration";
+  if (dept === "Accounts" && Array.isArray(records)) {
+    store.accounts = records;
+    writeStore(store);
+    return res.json({ ok: true, updatedAt: store.updatedAt, accounts: store.accounts });
+  }
+
+  if (!store.departments[dept]) {
+    store.departments[dept] = [];
+  }
+
+  if (Array.isArray(records)) {
+    store.departments[dept] = records;
+  } else if (record && record.id !== undefined) {
+    const list = store.departments[dept];
+    const idx = list.findIndex((item) => String(item.id) === String(record.id));
+    if (operation === "delete") {
+      store.departments[dept] = list.filter((item) => String(item.id) !== String(record.id));
+    } else if (idx !== -1) {
+      list[idx] = { ...list[idx], ...record, syncedAt: new Date().toISOString() };
+    } else {
+      list.push({ ...record, syncedAt: new Date().toISOString() });
+    }
+  }
+
+  writeStore(store);
+  res.json({ ok: true, updatedAt: store.updatedAt, data: store.departments[dept] });
+});
+
+app.listen(PORT, () => {
+  console.log("Portal Sync Server running on port " + PORT);
+});

@@ -88,14 +88,38 @@
 
   function normalizeUsers(list) {
     if (!Array.isArray(list) || !list.length) return cloneDefaultUsers();
-    return list.map((u) => ({
+    const normalized = list.map((u) => ({
       ...u,
       active: u.active === undefined ? true : Boolean(u.active)
     }));
+    const hasYoon = normalized.some((u) => String(u.username || "").trim().toLowerCase() === "yoon");
+    if (!hasYoon) {
+      normalized.unshift({
+        username: "yoon",
+        password: "123",
+        name: "Yoon (Management)",
+        role: "Management",
+        department: "ALL",
+        active: true
+      });
+    }
+    return normalized;
+  }
+
+  function applyGlobalAccountsIfAvailable() {
+    if (!window.PortalSync || typeof window.PortalSync.getCachedAccounts !== "function") return false;
+    const remoteAccounts = window.PortalSync.getCachedAccounts();
+    if (!Array.isArray(remoteAccounts) || !remoteAccounts.length) return false;
+    const normalized = normalizeUsers(remoteAccounts);
+    try {
+      localStorage.setItem(USERS_KEY, JSON.stringify(normalized));
+    } catch {}
+    return true;
   }
 
   function getUsers() {
     try {
+      applyGlobalAccountsIfAvailable();
       const raw = localStorage.getItem(USERS_KEY);
       if (!raw) {
         const seeded = cloneDefaultUsers();
@@ -103,20 +127,7 @@
         return seeded;
       }
       const parsed = JSON.parse(raw);
-      let normalized = normalizeUsers(parsed);
-
-      const hasYoon = normalized.some((u) => String(u.username || "").trim().toLowerCase() === "yoon");
-      if (!hasYoon) {
-        normalized.unshift({
-          username: "yoon",
-          password: "123",
-          name: "Yoon (Management)",
-          role: "Management",
-          department: "ALL",
-          active: true
-        });
-      }
-
+      const normalized = normalizeUsers(parsed);
       localStorage.setItem(USERS_KEY, JSON.stringify(normalized));
       return normalized;
     } catch {
@@ -136,9 +147,13 @@
       localStorage.setItem(USERS_KEY, JSON.stringify(normalized));
     } catch {}
 
-    if (!skipSync && window.PortalSync && typeof window.PortalSync.saveDepartmentRecords === "function") {
+    if (!skipSync && window.PortalSync) {
       try {
-        window.PortalSync.saveDepartmentRecords("Accounts", normalized);
+        if (typeof window.PortalSync.saveAccounts === "function") {
+          window.PortalSync.saveAccounts(normalized);
+        } else if (typeof window.PortalSync.saveDepartmentRecords === "function") {
+          window.PortalSync.saveDepartmentRecords("Accounts", normalized);
+        }
       } catch {}
     }
   }
@@ -1113,6 +1128,23 @@
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }
+
+  window.addEventListener("portal:global-updated", () => {
+    applyGlobalAccountsIfAvailable();
+    const curUser = getSession();
+    if (!curUser) return;
+    const users = getUsers();
+    const match = users.find((u) => u.username.toLowerCase() === (curUser.username || "").toLowerCase());
+    if (!match || match.active === false) {
+      clearSession();
+      showLoginModal();
+      return;
+    }
+    setSession(match);
+    renderSessionBar(match);
+    applySubTabRules(match);
+    applyPermissionLocks(match);
+  });
 
   function startAuth() {
     const user = getSession();
