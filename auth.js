@@ -4,6 +4,14 @@
 
   const DEFAULT_USERS = [
     {
+      username: "yoon",
+      password: "123",
+      name: "Yoon (Management)",
+      role: "Management",
+      department: "ALL",
+      active: true
+    },
+    {
       username: "hod_admin",
       password: "123",
       name: "Admin HOD",
@@ -74,22 +82,16 @@
     }
   ];
 
-  function isHiddenMgmtAccount(acc) {
-    return !!(acc && String(acc.username || "").trim().toLowerCase() === "mgmt");
-  }
-
   function cloneDefaultUsers() {
-    return DEFAULT_USERS.filter((u) => !isHiddenMgmtAccount(u)).map((u) => ({ ...u }));
+    return DEFAULT_USERS.map((u) => ({ ...u }));
   }
 
   function normalizeUsers(list) {
     if (!Array.isArray(list) || !list.length) return cloneDefaultUsers();
-    return list
-      .filter((u) => !isHiddenMgmtAccount(u))
-      .map((u) => ({
-        ...u,
-        active: u.active === undefined ? true : Boolean(u.active)
-      }));
+    return list.map((u) => ({
+      ...u,
+      active: u.active === undefined ? true : Boolean(u.active)
+    }));
   }
 
   function getUsers() {
@@ -100,7 +102,21 @@
         localStorage.setItem(USERS_KEY, JSON.stringify(seeded));
         return seeded;
       }
-      const normalized = normalizeUsers(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      let normalized = normalizeUsers(parsed);
+
+      const hasYoon = normalized.some((u) => String(u.username || "").trim().toLowerCase() === "yoon");
+      if (!hasYoon) {
+        normalized.unshift({
+          username: "yoon",
+          password: "123",
+          name: "Yoon (Management)",
+          role: "Management",
+          department: "ALL",
+          active: true
+        });
+      }
+
       localStorage.setItem(USERS_KEY, JSON.stringify(normalized));
       return normalized;
     } catch {
@@ -479,7 +495,7 @@
     function renderAccountsTable() {
       const tbody = document.getElementById("acctTableBody");
       if (!tbody) return;
-      const list = getUsers().filter((u) => !isHiddenMgmtAccount(u));
+      const list = getUsers();
 
       tbody.innerHTML = list
         .map((acc) => {
@@ -639,11 +655,6 @@
 
       if (!uname || !name || !pass) {
         showMsg("Username၊ Name နဲ့ Password အကုန် ဖြည့်ပေးပါ။", true);
-        return;
-      }
-
-      if (uname === "mgmt") {
-        showMsg("ဤ username ကို အသုံးပြု၍ မရပါ။", true);
         return;
       }
 
@@ -1048,12 +1059,6 @@
       const p = document.getElementById("portalPassword").value;
       const errEl = document.getElementById("portalLoginError");
 
-      if (u === "mgmt") {
-        errEl.textContent = "Username သို့မဟုတ် Password မှားယွင်းနေပါသည်။";
-        errEl.style.display = "block";
-        return;
-      }
-
       const users = getUsers();
       const found = users.find((item) => item.username.toLowerCase() === u && item.password === p);
       if (!found) {
@@ -1080,12 +1085,6 @@
   let isUpdatingDom = false;
 
   function initAuthenticatedView(user) {
-    if (isHiddenMgmtAccount(user)) {
-      clearSession();
-      showLoginModal();
-      return;
-    }
-
     const users = getUsers();
     const freshUser = users.find((u) => u.username.toLowerCase() === (user.username || "").toLowerCase());
     if (freshUser && freshUser.active === false) {
@@ -1117,7 +1116,7 @@
 
   function startAuth() {
     const user = getSession();
-    if (!user || isHiddenMgmtAccount(user)) {
+    if (!user) {
       clearSession();
       showLoginModal();
     } else {
